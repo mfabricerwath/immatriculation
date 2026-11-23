@@ -13,7 +13,7 @@ public class PrsTrvServiceDto {
     private String tserTypeAss;
     private String tserEtat;
     private String tserMatricule;
-    private String tserEmpNom; // Champ personnalisé pour l'affichage
+    private String tserEmpNom; 
     private LocalDate tserDtFin;
     
     

@@ -101,6 +101,7 @@ public class TravailleurMapper {
             dto.setTserDtEmbauche(entity.getId().getTserDtEmbauche());
             dto.setTserEmpSequence(entity.getId().getTserEmpSequence());
         }
+        
         dto.setTserSalaire(entity.getTserSalaire());
         dto.setTserAffiliation(entity.getTserAffiliation());
         dto.setTserTypeAss(entity.getTserTypeAss());
