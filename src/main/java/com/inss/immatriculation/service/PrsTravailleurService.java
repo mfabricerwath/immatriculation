@@ -3,12 +3,15 @@ package com.inss.immatriculation.service;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.hibernate.Hibernate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.inss.immatriculation.dto.PrsTravailleurDto;
+import com.inss.immatriculation.mapper.TravailleurMapper;
 import com.inss.immatriculation.pojo.PrsRelation;
 import com.inss.immatriculation.pojo.PrsRelationId;
 import com.inss.immatriculation.pojo.PrsTravailleur;
@@ -21,31 +24,27 @@ import com.inss.immatriculation.repository.PrsTrvServiceRepository;
 @Service
 public class PrsTravailleurService {
 
-    private final PrsTravailleurRepository travailleurRepo;
+	private final PrsTravailleurRepository travailleurRepo;
     private final PrsRelationRepository relationRepo;
     private final PrsTrvServiceRepository serviceRepo;
     private final JdbcTemplate jdbcTemplate;
+    private final TravailleurMapper mapper;  // ← AJOUT
 
-    // Constructeur corrigé : plus de "= null", et sans le Mapper
     public PrsTravailleurService(PrsTravailleurRepository travailleurRepo,
                                  PrsRelationRepository relationRepo,
                                  PrsTrvServiceRepository serviceRepo,
-                                 JdbcTemplate jdbcTemplate) {
+                                 JdbcTemplate jdbcTemplate,
+                                 TravailleurMapper mapper) {  // ← AJOUT
         this.travailleurRepo = travailleurRepo;
         this.relationRepo = relationRepo;
         this.serviceRepo = serviceRepo;
         this.jdbcTemplate = jdbcTemplate;
+        this.mapper = mapper;  // ← AJOUT
     }
 
     // --- CRUD DE BASE ---
 
-    public List<PrsTravailleur> findAll() {
-        return travailleurRepo.findAll();
-    }
-
-    public Optional<PrsTravailleur> findById(String immatriculation) {
-        return travailleurRepo.findById(immatriculation);
-    }
+   
 
     @Transactional(readOnly = true)
     public Optional<PrsTravailleur> findEntityById(String immatriculation) {
@@ -55,6 +54,20 @@ public class PrsTravailleurService {
             Hibernate.initialize(t.getServices());
         });
         return opt;
+    }
+    
+    
+    @Transactional(readOnly = true)  // ← GARDE la session ouverte pendant le mapping
+    public List<PrsTravailleurDto> findAll() {
+        return travailleurRepo.findAll().stream()
+                .map(mapper::toDto)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<PrsTravailleurDto> findById(String immatriculation) {
+        return travailleurRepo.findById(immatriculation)
+                .map(mapper::toDto);
     }
 
     // --- SAVE (Création avec logique métier) ---

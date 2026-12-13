@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.inss.immatriculation.dto.PrsTravailleurDto;
 import com.inss.immatriculation.mapper.TravailleurMapper;
 import com.inss.immatriculation.pojo.PrsTravailleur;
 import com.inss.immatriculation.service.PrsTravailleurService;
@@ -36,8 +37,8 @@ public class PrsTravailleurController {
     // 1. LIRE TOUS LES TRAVAILLEURS (GET)
     // ==========================================
     @GetMapping
-    public ResponseEntity<List<PrsTravailleur>> getAll() {
-        List<PrsTravailleur> travailleurs = travailleurService.findAll();
+    public ResponseEntity<List<PrsTravailleurDto>> getAll() {
+        List<PrsTravailleurDto> travailleurs = travailleurService.findAll();
         return ResponseEntity.ok(travailleurs);
     }
 
