@@ -7,6 +7,11 @@ import java.util.stream.Collectors;
 
 import org.hibernate.Hibernate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -265,8 +270,48 @@ public class PrsTravailleurService {
         travailleurRepo.deleteById(immatriculation);
     }
 
-    // Méthode utilitaire pour simuler l'utilisateur
+	/*
+	 * // Méthode utilitaire pour simuler l'utilisateur private String currentUser()
+	 * { return "mugisha"; }
+	 */
+    
     private String currentUser() {
-        return "mugisha"; 
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+
+        // 1. Non authentifié / anonyme
+        if (auth == null
+                || !auth.isAuthenticated()
+                || auth instanceof AnonymousAuthenticationToken) {
+            return "SYSTEM";
+        }
+
+        // 2. JWT — récupérer l'email puis le raccourcir
+        if (auth instanceof JwtAuthenticationToken jwt) {
+            Jwt token = jwt.getToken();
+
+            // Priorité : email → preferred_username → name → sub
+            String email = null;
+            for (String claim : List.of("email", "preferred_username", "name", "sub")) {
+                String value = token.getClaimAsString(claim);
+                if (value != null && !value.isBlank()) {
+                    email = value;
+                    break;
+                }
+            }
+
+            if (email == null) {
+                return "SYSTEM";
+            }
+
+            // nmireille92@gmail.com → nmireille92
+            int atIndex = email.indexOf('@');
+            if (atIndex > 0) {
+                return email.substring(0, atIndex);
+            }
+            return email; // pas de @ → retourner tel quel
+        }
+
+        // 3. Login classique (non JWT)
+        return auth.getName();
     }
 }
