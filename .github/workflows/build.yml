@@ -22,6 +22,6 @@ jobs:
         distribution: 'temurin'
         cache: maven
     - name: Build with Maven
-      run: sh ./mvnw -Dmaven.test.skip=true -B package --file pom.xml
+      run: ./mvnw -Dmaven.test.skip=true -B package --file pom.xml
 	  
 	  #correct file 
