@@ -53,3 +53,10 @@ jobs:
         with:
           name: immatriculation-jar
           path: target/*.jar
+
+      - name: Upload JaCoCo report
+        if: ${{ always() && !env.ACT }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-report
+          path: target/site/jacoco/
