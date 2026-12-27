@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -e
+
+echo "Pre-commit : compilation et tests unitaires..."
+./mvnw -q -B compile
+./mvnw -q -B test-compile
+if ! ./mvnw -q -B test -Dtest='*ServiceTest'; then
+  echo "Tests unitaires en echec - commit annule."
+  echo "Corrigez les tests ou utilisez 'git commit --no-verify' pour forcer."
+  exit 1
+fi
+echo "Pre-commit OK."
