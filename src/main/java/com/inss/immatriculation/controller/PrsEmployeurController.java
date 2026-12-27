@@ -28,9 +28,11 @@ public class PrsEmployeurController {
 
     @GetMapping("/{id}")
     public ResponseEntity<PrsEmployeur> getById(@PathVariable Long id) {
+    	 System.out.println("Employeur par id");
         return employeurService.findById(id)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
+       
     }
 
     @PostMapping
