@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -e
+
+echo "▶️  Exécution du pipeline local avec act..."
+if ! act -j build --reuse; then
+  echo "❌ Le pipeline local a échoué. Push annulé."
+  exit 1
+fi
+echo "✅ Pipeline local réussi. Push autorisé."
