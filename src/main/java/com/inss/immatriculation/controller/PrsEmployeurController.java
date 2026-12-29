@@ -3,6 +3,8 @@ package com.inss.immatriculation.controller;
 import com.inss.immatriculation.dto.PrsEmployeurDto;
 import com.inss.immatriculation.pojo.PrsEmployeur;
 import com.inss.immatriculation.service.PrsEmployeurService;
+
+import org.springframework.data.rest.webmvc.ResourceNotFoundException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -95,5 +97,39 @@ public class PrsEmployeurController {
             error.put("message", "Aucun employeur trouvé avec l'affiliation : " + affiliation);
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(error);
         }
+    }
+    
+    
+    @GetMapping("/affiliation/{affiliation}")
+    public ResponseEntity<?> getFullByAffiliation(@PathVariable Long affiliation) {
+        try {
+            return ResponseEntity.ok(employeurService.findFullByAffiliation(affiliation));
+        } catch (ResourceNotFoundException e) {
+            Map<String, String> error = new HashMap<>();
+            error.put("message", e.getMessage());
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(error);
+        }
+    }
+
+    @PutMapping("/affiliation/{affiliation}")
+    public ResponseEntity<?> updateByAffiliation(@PathVariable Long affiliation,
+                                                 @RequestBody PrsEmployeurDto dto) {
+        try {
+            return ResponseEntity.ok(employeurService.updateByAffiliation(affiliation, dto));
+        } catch (RuntimeException e) {
+            Map<String, String> error = new HashMap<>();
+            error.put("message", e.getMessage());
+            return ResponseEntity.badRequest().body(error);
+        }
+    }
+    
+    
+    @GetMapping("/prs")
+    public List<PrsEmployeurDto> listPrs() {
+        return employeurService.findAll().stream()
+            .map(e -> new PrsEmployeurDto(
+                e.getEmpSequence(), e.getEmpAffiliation(), e.getEmpNom(),
+                e.getEmpAbrev(), e.getEmpVille(), e.getEmpTelephone(), e.getEmpEtat()))
+            .toList();
     }
 }

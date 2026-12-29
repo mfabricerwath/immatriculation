@@ -1,9 +1,9 @@
 package com.inss.immatriculation.pojo;
 
 import jakarta.persistence.*;
+import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.AllArgsConstructor;
-import lombok.Data;
+import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -12,10 +12,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Entity
-@Table(name = "PRS_EMPLOYEUR") // Remplacez par le nom réel de votre table si différent
+@Table(name = "PRS_EMPLOYEUR") 
 @NoArgsConstructor
-@AllArgsConstructor
-@Data
+@Getter
+@Setter
 public class PrsEmployeur {
 
     // --- Section 1 ---
@@ -232,13 +232,7 @@ public class PrsEmployeur {
     @OneToMany(mappedBy = "employeur", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<PrsEmpSituation> situations = new ArrayList<>();
 
-	/*
-	 * @OneToMany(mappedBy = "employeur", cascade = CascadeType.ALL, orphanRemoval =
-	 * true) private List<PrsDocument> documents = new ArrayList<>();
-	 */
-    // Getters et Setters pour ces listes...
-    
-    
+
 
 	
     

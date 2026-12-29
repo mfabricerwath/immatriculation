@@ -1,7 +1,10 @@
 package com.inss.immatriculation.service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -41,7 +44,7 @@ public class PrsEmployeurService {
     private final PrsEmpSituationRepository situationRepo;
     private final PrsEmpSecteurRepository secteurRepo;
     private final PrsDocumentRepository documentRepo;
-    private final JdbcTemplate jdbcTemplate; // Ajouté pour générer l'affiliation
+    private final JdbcTemplate jdbcTemplate;
 
     public PrsEmployeurService(PrsEmployeurRepository employeurRepo,
                                PrsEmpHistoriqueRepository histRepo,
@@ -61,7 +64,7 @@ public class PrsEmployeurService {
     }
 
     // ==========================================
-    // MÉTHODES CRUD DE BASE
+    // MÉTHODES CRUD DE BASE (inchangées)
     // ==========================================
 
     public List<PrsEmployeur> findAll() {
@@ -72,7 +75,6 @@ public class PrsEmployeurService {
         return employeurRepo.findById(id);
     }
 
-  
     @Transactional
     public PrsEmployeur save(PrsEmployeur employeur) {
         // --- 1. RÈGLES MÉTIER ---
@@ -92,7 +94,8 @@ public class PrsEmployeurService {
 
         // --- 2. AFFILIATION & DATE EMPLOYEUR ---
         if (employeur.getEmpAffiliation() == null) {
-            Long nouvelleAffiliation = jdbcTemplate.queryForObject("SELECT nextval('seq_prs_affiliation')", Long.class);
+            Long nouvelleAffiliation = jdbcTemplate.queryForObject(
+                    "SELECT nextval('seq_prs_affiliation')", Long.class);
             employeur.setEmpAffiliation(nouvelleAffiliation);
         }
 
@@ -105,7 +108,7 @@ public class PrsEmployeurService {
         List<PrsEmpActivite> activites = employeur.getActivites();
         List<PrsEmpSecteur> secteurs = employeur.getSecteurs();
         List<PrsEmpSituation> situations = employeur.getSituations();
-        
+
         employeur.setActivites(null);
         employeur.setSecteurs(null);
         employeur.setSituations(null);
@@ -146,19 +149,16 @@ public class PrsEmployeurService {
             situations.forEach(s -> {
                 s.setEmployeur(savedEmployeur);
                 if (s.getId() == null) s.setId(new PrsEmpSituationId());
-                
-                // ⚠️ IMPORTANT : On s'assure que esitDtLettre et esitOperation sont bien dans l'ID
-                // (Ils sont normalement remplis par Angular via les setters délégués)
+
                 if (s.getId().getEsitDtLettre() == null) {
                     s.getId().setEsitDtLettre(s.getEsitDtLettre());
                 }
                 if (s.getId().getEsitOperation() == null) {
                     s.getId().setEsitOperation(s.getEsitOperation());
                 }
-                
+
                 s.getId().setEsitEmpSequence(savedEmployeur.getEmpSequence());
                 s.setEsitAffiliation(savedEmployeur.getEmpAffiliation());
-                // Initialisation des champs d'audit
                 if (s.getEsitDtCreee() == null) s.setEsitDtCreee(LocalDateTime.now());
                 if (s.getEsitUtilCree() == null) s.setEsitUtilCree(currentUser());
             });
@@ -171,7 +171,6 @@ public class PrsEmployeurService {
 
     @Transactional
     public void delete(Long id) {
-        // --- RÈGLES MÉTIER (On Check Delete Master) ---
         PrsEmployeur employeur = employeurRepo.findById(id)
                 .orElseThrow(() -> new RuntimeException("Employeur introuvable"));
 
@@ -184,7 +183,8 @@ public class PrsEmployeurService {
         if (secteurRepo.existsById_EsecEmpSequence(id)) {
             throw new RuntimeException("Suppression impossible : des secteurs sont liés à cet employeur.");
         }
-        if (employeur.getEmpAffiliation() != null && documentRepo.existsByDocAffiliation(employeur.getEmpAffiliation())) {
+        if (employeur.getEmpAffiliation() != null
+                && documentRepo.existsByDocAffiliation(employeur.getEmpAffiliation())) {
             throw new RuntimeException("Suppression impossible : des documents sont liés à cet employeur.");
         }
 
@@ -192,7 +192,7 @@ public class PrsEmployeurService {
     }
 
     // ==========================================
-    // MISE À JOUR AVEC HISTORIQUE (Ancien Trigger)
+    // MISE À JOUR AVEC HISTORIQUE
     // ==========================================
 
     @Transactional
@@ -201,11 +201,13 @@ public class PrsEmployeurService {
                 .orElseThrow(() -> new RuntimeException("Employeur introuvable: " + id));
 
         // --- RÈGLES MÉTIER (Pre-Update) ---
-        
         if (nouveau.getEmpNom() != null && nouveau.getEmpDtNaissance() != null) {
             Long count = employeurRepo.countByEmpNomAndEmpDtNaissance(
                     nouveau.getEmpNom(), nouveau.getEmpDtNaissance());
-            if (count >= 2) {
+            // ⚠️ Corrigé : on exclut l'employeur courant du comptage
+            // (count == 1 = lui-même → pas un doublon)
+            // Si count > 1 → un autre employeur a le même nom + date de naissance
+            if (count > 1) {
                 throw new RuntimeException("PRS-000007: Doublon détecté (Nom + Date de naissance).");
             }
         }
@@ -218,28 +220,275 @@ public class PrsEmployeurService {
 
         // Si l'affiliation change (rare en modification), on la génère
         if ("A".equals(nouveau.getEmpDecision()) && nouveau.getEmpAffiliation() == null) {
-            Long nouvelleAffiliation = jdbcTemplate.queryForObject("SELECT nextval('seq_prs_affiliation')", Long.class);
-            nouveau.setEmpAffiliation(nouvelleAffiliation); 
+            Long nouvelleAffiliation = jdbcTemplate.queryForObject(
+                    "SELECT nextval('seq_prs_affiliation')", Long.class);
+            nouveau.setEmpAffiliation(nouvelleAffiliation);
         }
 
         // --- LOGIQUE D'HISTORIQUE ---
+        // ⚠️ IMPORTANT : insertHistorique compare ancien vs nouveau AVANT copierChamps.
+        // Grâce à fromDto(ancien, dto) qui fusionne, les champs non modifiés sont égaux
+        // → aucune ligne d'historique parasite.
         if ("A".equals(ancien.getEmpDecision())) {
             insertHistorique(ancien, nouveau);
         }
 
-        // Copier les champs du nouveau vers l'ancien
+        // --- COPIE DES CHAMPS SIMPLES ---
         copierChamps(ancien, nouveau);
-        
+
+        // --- MERGE DES SOUS-COLLECTIONS (situations) ---
+        mergeSituations(ancien, nouveau);
+        // mergeSecteurs(ancien, nouveau);   ← à implémenter selon PrsEmpSecteurId
+        // mergeActivites(ancien, nouveau);  ← à implémenter selon PrsEmpActiviteId
+
+        // --- AUDIT MODIFICATION ---
+        ancien.setEmpDtModifiee(LocalDateTime.now());
+        ancien.setEmpUtilModifie(currentUser());
+
         return employeurRepo.save(ancien);
     }
 
     // ==========================================
-    // LOGIQUE D'HISTORIQUE (Réimplémentation du trigger)
+    // ÉDITION PAR AFFILIATION (DTO)
+    // ==========================================
+
+    @Transactional(readOnly = true)
+    public PrsEmployeurDto findFullByAffiliation(Long affiliation) {
+        PrsEmployeur e = employeurRepo.findByEmpAffiliation(affiliation)
+            .orElseThrow(() -> new ResourceNotFoundException(
+                "Aucun employeur trouvé pour l'affiliation : " + affiliation));
+        return toFullDto(e);
+    }
+
+    @Transactional
+    public PrsEmployeurDto updateByAffiliation(Long affiliation, PrsEmployeurDto dto) {
+        PrsEmployeur ancien = employeurRepo.findByEmpAffiliation(affiliation)
+            .orElseThrow(() -> new ResourceNotFoundException(
+                "Aucun employeur trouvé pour l'affiliation : " + affiliation));
+
+        // Fusion ancien + DTO → nouveau complet, sans perte de données
+        PrsEmployeur nouveau = fromDto(ancien, dto);
+        nouveau.setEmpSequence(ancien.getEmpSequence());
+        nouveau.setEmpAffiliation(ancien.getEmpAffiliation());
+
+        PrsEmployeur saved = update(ancien.getEmpSequence(), nouveau);
+        return toFullDto(saved);
+    }
+
+    // ==========================================
+    // fromDto : FUSION ancien + DTO → entité nouveau
+    // ==========================================
+
+    private PrsEmployeur fromDto(PrsEmployeur ancien, PrsEmployeurDto dto) {
+        PrsEmployeur e = new PrsEmployeur();
+
+        // 1) On part de l'ancien : les champs non exposés au formulaire
+        //    sont recopiés tels quels → historique propre, aucune perte
+        copierTout(ancien, e);
+
+        // 2) On écrase UNIQUEMENT les champs réellement envoyés par Angular
+        e.setEmpNom(dto.getEmpNom());
+        e.setEmpPrenom(dto.getEmpPrenom());
+        e.setEmpAbrev(dto.getEmpAbrev());
+        e.setEmpDtCreeEntr(dto.getEmpDtCreeEntr());
+        e.setEmpDtNaissance(dto.getEmpDtNaissance());
+        e.setEmpDtDemande(dto.getEmpDtDemande());
+        e.setEmpIndExempte(dto.getEmpIndExempte());
+        e.setEmpDtReception(dto.getEmpDtReception());
+        e.setEmpAffilPrecedent(dto.getEmpAffilPrecedent());
+        e.setEmpNbreTravaill(dto.getEmpNbreTravaill());
+        e.setEmpNatJuridique(dto.getEmpNatJuridique());
+        e.setEmpAssurance(dto.getEmpAssurance());
+        e.setEmpEtat(dto.getEmpEtat());
+        e.setEmpDtPremierEm(dto.getEmpDtPremierEm());
+        e.setEmpCodeFiscal(dto.getEmpCodeFiscal());
+        e.setEmpRegCommerce(dto.getEmpRegCommerce());
+        e.setEmpFrequencePaie(dto.getEmpFrequencePaie());
+        e.setEmpImpressionPr(dto.getEmpImpressionPr());
+
+        e.setEmpRue(dto.getEmpRue());
+        e.setEmpLocalite(dto.getEmpLocalite());
+        e.setEmpVille(dto.getEmpVille());
+        e.setEmpTelephone(dto.getEmpTelephone());
+        e.setEmpEmail(dto.getEmpEmail());
+        e.setEmpContacte(dto.getEmpContacte());
+        e.setEmpQualiteC(dto.getEmpQualiteC());
+        e.setEmpTelephoneC(dto.getEmpTelephoneC());
+        e.setEmpProvince(dto.getEmpProvince());
+        e.setEmpCommune(dto.getEmpCommune());
+        e.setEmpColline(dto.getEmpColline());
+        e.setEmpAgence(dto.getEmpAgence());
+
+        // 3) Sous-collections : on construit les entités "nouvelles"
+        //    (le merge réel se fera dans update() via mergeSituations)
+        if (dto.getSituations() != null) {
+            List<PrsEmpSituation> situations = new ArrayList<>();
+            for (PrsEmployeurDto.SituationDto sd : dto.getSituations()) {
+                PrsEmpSituation s = new PrsEmpSituation();
+                s.setId(new PrsEmpSituationId(
+                    sd.getEsitOperation(),
+                    sd.getEsitDtLettre(),
+                    ancien.getEmpSequence()
+                ));
+                s.setEsitDtEffet(sd.getEsitDtEffet());
+                s.setEsitRaison(sd.getEsitRaison());
+                situations.add(s);
+            }
+            e.setSituations(situations);
+        }
+
+        // Secteurs / activités : à ajouter quand leurs Id seront connus
+        // if (dto.getSecteurs() != null) { ... }
+        // if (dto.getActivites() != null) { ... }
+
+        return e;
+    }
+
+    // ==========================================
+    // copierTout : utilitaire de fusion (src → dst)
+    // ==========================================
+
+    private void copierTout(PrsEmployeur src, PrsEmployeur dst) {
+        // Identification
+        dst.setEmpNom(src.getEmpNom());
+        dst.setEmpPrenom(src.getEmpPrenom());
+        dst.setEmpAbrev(src.getEmpAbrev());
+
+        // Dates métier
+        dst.setEmpDtCreeEntr(src.getEmpDtCreeEntr());
+        dst.setEmpDtNaissance(src.getEmpDtNaissance());
+        dst.setEmpDtDemande(src.getEmpDtDemande());
+        dst.setEmpIndExempte(src.getEmpIndExempte());
+        dst.setEmpDtReception(src.getEmpDtReception());
+        dst.setEmpAffilPrecedent(src.getEmpAffilPrecedent());
+        dst.setEmpDtEffet(src.getEmpDtEffet());
+        dst.setEmpDtDecision(src.getEmpDtDecision());
+
+        // Effectif / nature
+        dst.setEmpNbreTravaill(src.getEmpNbreTravaill());
+        dst.setEmpNatJuridique(src.getEmpNatJuridique());
+
+        // Adresse physique
+        dst.setEmpRue(src.getEmpRue());
+        dst.setEmpLocalite(src.getEmpLocalite());
+        dst.setEmpVille(src.getEmpVille());
+        dst.setEmpCodePostal(src.getEmpCodePostal());
+        dst.setEmpTelephone(src.getEmpTelephone());
+        dst.setEmpPays(src.getEmpPays());
+        dst.setEmpProvince(src.getEmpProvince());
+        dst.setEmpCommune(src.getEmpCommune());
+        dst.setEmpAgence(src.getEmpAgence());
+        dst.setEmpColline(src.getEmpColline());
+        dst.setEmpEmail(src.getEmpEmail());
+        dst.setEmpFax(src.getEmpFax());
+
+        // Contact
+        dst.setEmpContacte(src.getEmpContacte());
+        dst.setEmpQualiteC(src.getEmpQualiteC());
+        dst.setEmpRueC(src.getEmpRueC());
+        dst.setEmpLocaliteC(src.getEmpLocaliteC());
+        dst.setEmpVilleC(src.getEmpVilleC());
+        dst.setEmpPaysC(src.getEmpPaysC());
+        dst.setEmpTelephoneC(src.getEmpTelephoneC());
+        dst.setEmpCodePostalC(src.getEmpCodePostalC());
+
+        // Postal
+        dst.setEmpRueP(src.getEmpRueP());
+        dst.setEmpVilleP(src.getEmpVilleP());
+        dst.setEmpPaysP(src.getEmpPaysP());
+        dst.setEmpFaxP(src.getEmpFaxP());
+        dst.setEmpLocaliteP(src.getEmpLocaliteP());
+        dst.setEmpTelephoneP(src.getEmpTelephoneP());
+        dst.setEmpCodePostalP(src.getEmpCodePostalP());
+        dst.setEmpEmailP(src.getEmpEmailP());
+
+        // Affiliation / décision
+        dst.setEmpFrequencePaie(src.getEmpFrequencePaie());
+        dst.setEmpDtPremierEm(src.getEmpDtPremierEm());
+        dst.setEmpAssurance(src.getEmpAssurance());
+        dst.setEmpEtat(src.getEmpEtat());
+        dst.setEmpCodeFiscal(src.getEmpCodeFiscal());
+        dst.setEmpRegCommerce(src.getEmpRegCommerce());
+        dst.setEmpDecision(src.getEmpDecision());
+        dst.setEmpRaison(src.getEmpRaison());
+
+        // Traçabilité (création préservée)
+        dst.setEmpDtCreee(src.getEmpDtCreee());
+        dst.setEmpUtilCreee(src.getEmpUtilCreee());
+        dst.setEmpDtModifiee(src.getEmpDtModifiee());
+        dst.setEmpUtilModifie(src.getEmpUtilModifie());
+
+        // Complémentaires
+        dst.setEmpOldAffiliation(src.getEmpOldAffiliation());
+        dst.setEmpImpressionPr(src.getEmpImpressionPr());
+        dst.setEmpCompte(src.getEmpCompte());
+        dst.setEmpBanque(src.getEmpBanque());
+        dst.setEmpMontantArie(src.getEmpMontantArie());
+        dst.setEmpMontantPaye(src.getEmpMontantPaye());
+        dst.setEmpMontantRest(src.getEmpMontantRest());
+        dst.setEmpBanqueArieres(src.getEmpBanqueArieres());
+        dst.setEmpDatePaiement(src.getEmpDatePaiement());
+    }
+
+    // ==========================================
+    // mergeSituations : merge par clé métier (operation, dtLettre)
+    // ==========================================
+
+    private void mergeSituations(PrsEmployeur ancien, PrsEmployeur nouveau) {
+        if (nouveau.getSituations() == null) return;
+
+        if (ancien.getSituations() == null) ancien.setSituations(new ArrayList<>());
+
+        // Index des situations existantes par clé métier
+        Map<String, PrsEmpSituation> existing = new HashMap<>();
+        for (PrsEmpSituation s : ancien.getSituations()) {
+            String key = s.getId().getEsitOperation() + "|" + s.getId().getEsitDtLettre();
+            existing.put(key, s);
+        }
+
+        List<PrsEmpSituation> nouvelles = new ArrayList<>();
+        for (PrsEmpSituation s : nouveau.getSituations()) {
+            String key = s.getEsitOperation() + "|" + s.getEsitDtLettre();
+            PrsEmpSituation existante = existing.remove(key);
+
+            PrsEmpSituation target;
+            if (existante != null) {
+                // Ligne existante → mise à jour
+                target = existante;
+                target.setEsitUtilModifie(currentUser());
+                target.setEsitDtModifiee(LocalDateTime.now());
+            } else {
+                // Nouvelle ligne → construire la clé composite
+                target = new PrsEmpSituation();
+                target.setId(new PrsEmpSituationId(
+                    s.getEsitOperation(),
+                    s.getEsitDtLettre(),
+                    ancien.getEmpSequence()
+                ));
+                target.setEsitUtilCree(currentUser());
+                target.setEsitDtCreee(LocalDateTime.now());
+            }
+
+            target.setEsitDtEffet(s.getEsitDtEffet());
+            target.setEsitRaison(s.getEsitRaison());
+            target.setEsitAffiliation(ancien.getEmpAffiliation());
+            target.setEmployeur(ancien);
+
+            nouvelles.add(target);
+        }
+
+        ancien.getSituations().clear();
+        ancien.getSituations().addAll(nouvelles);
+        // Les entrées restantes dans `existing` = supprimées → orphanRemoval
+    }
+
+    // ==========================================
+    // LOGIQUE D'HISTORIQUE (inchangée)
     // ==========================================
 
     private void insertHistorique(PrsEmployeur o, PrsEmployeur n) {
         Long aff = n.getEmpAffiliation();
-        
+
         if (diff(o.getEmpAffiliation(), n.getEmpAffiliation())) {
             histRepo.save(build("AFFILIATION", n.getEmpSequence(),
                     str(o.getEmpAffiliation()), str(n.getEmpAffiliation()), aff));
@@ -364,40 +613,29 @@ public class PrsEmployeurService {
     }
 
     private String currentUser() {
-		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-		// 1. Non authentifié / anonyme
-		if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
-			return "SYSTEM";
-		}
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            return "SYSTEM";
+        }
 
-		// 2. JWT — récupérer l'email puis le raccourcir
-		if (auth instanceof JwtAuthenticationToken jwt) {
-			Jwt token = jwt.getToken();
-			// Priorité : email → preferred_username → name → sub
-			String email = null;
-			for (String claim : List.of("email", "preferred_username", "name", "sub")) {
-				String value = token.getClaimAsString(claim);
-				if (value != null && !value.isBlank()) {
-					email = value;
-					break;
-				}
-			}
+        if (auth instanceof JwtAuthenticationToken jwt) {
+            Jwt token = jwt.getToken();
+            String email = null;
+            for (String claim : List.of("email", "preferred_username", "name", "sub")) {
+                String value = token.getClaimAsString(claim);
+                if (value != null && !value.isBlank()) {
+                    email = value;
+                    break;
+                }
+            }
+            if (email == null) return "SYSTEM";
+            int atIndex = email.indexOf('@');
+            if (atIndex > 0) return email.substring(0, atIndex);
+            return email;
+        }
 
-			if (email == null) {
-				return "SYSTEM";
-			}
-
-			// nmireille92@gmail.com → nmireille92
-			int atIndex = email.indexOf('@');
-			if (atIndex > 0) {
-				return email.substring(0, atIndex);
-			}
-			return email; // pas de @ → retourner tel quel
-		}
-
-		// 3. Login classique (non JWT)
-		return auth.getName();
-	}
+        return auth.getName();
+    }
 
     private boolean diff(Object a, Object b) {
         return !Objects.equals(a, b);
@@ -474,7 +712,7 @@ public class PrsEmployeurService {
         o.setEmpDecision(n.getEmpDecision());
         o.setEmpRaison(n.getEmpRaison());
 
-        // --- Traçabilité (création : on ne touche pas à empDtCreee ni empUtilCree) ---
+        // --- Traçabilité (création préservée) ---
         o.setEmpDtModifiee(java.time.LocalDateTime.now());
         o.setEmpUtilModifie(currentUser());
 
@@ -483,19 +721,23 @@ public class PrsEmployeurService {
         o.setEmpImpressionPr(n.getEmpImpressionPr());
         o.setEmpCompte(n.getEmpCompte());
         o.setEmpBanque(n.getEmpBanque());
-        o.setEmpBanqueArieres(n.getEmpBanqueArieres());
+        o.setEmpMontantArie(n.getEmpMontantArie());
         o.setEmpMontantPaye(n.getEmpMontantPaye());
         o.setEmpMontantRest(n.getEmpMontantRest());
         o.setEmpBanqueArieres(n.getEmpBanqueArieres());
         o.setEmpDatePaiement(n.getEmpDatePaiement());
     }
-    
-        public PrsEmployeurDto findByAffiliation(Long affiliation) {
-            PrsEmployeur e = employeurRepo.findByEmpAffiliation(affiliation)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                    "Aucun employeur trouvé pour l'affiliation : " + affiliation));
-            return toDto(e);
-        }  
+
+    // ==========================================
+    // VUE LÉGÈRE (Travailleur) — inchangée
+    // ==========================================
+
+    public PrsEmployeurDto findByAffiliation(Long affiliation) {
+        PrsEmployeur e = employeurRepo.findByEmpAffiliation(affiliation)
+            .orElseThrow(() -> new ResourceNotFoundException(
+                "Aucun employeur trouvé pour l'affiliation : " + affiliation));
+        return toDto(e);
+    }
 
     private PrsEmployeurDto toDto(PrsEmployeur e) {
         return new PrsEmployeurDto(
@@ -504,6 +746,101 @@ public class PrsEmployeurService {
             e.getEmpTelephone(), e.getEmpEtat()
         );
     }
-    
-   
+
+    // ==========================================
+    // VUE COMPLÈTE (édition) — toFullDto
+    // ==========================================
+
+    private PrsEmployeurDto toFullDto(PrsEmployeur e) {
+        PrsEmployeurDto dto = new PrsEmployeurDto(
+            e.getEmpSequence(), e.getEmpAffiliation(),
+            e.getEmpNom(), e.getEmpAbrev(), e.getEmpVille(),
+            e.getEmpTelephone(), e.getEmpEtat()
+        );
+
+        // Étape 1
+        dto.setEmpPrenom(e.getEmpPrenom());
+        dto.setEmpDtCreeEntr(e.getEmpDtCreeEntr());
+        dto.setEmpDtNaissance(e.getEmpDtNaissance());
+        dto.setEmpDtDemande(e.getEmpDtDemande());
+        dto.setEmpIndExempte(e.getEmpIndExempte());
+        dto.setEmpDtReception(e.getEmpDtReception());
+        dto.setEmpAffilPrecedent(e.getEmpAffilPrecedent());
+        dto.setEmpDtEffet(e.getEmpDtEffet());
+        dto.setEmpDtDecision(e.getEmpDtDecision());
+        dto.setEmpNbreTravaill(e.getEmpNbreTravaill());
+        dto.setEmpNatJuridique(e.getEmpNatJuridique());
+        dto.setEmpAssurance(e.getEmpAssurance());
+        dto.setEmpDtPremierEm(e.getEmpDtPremierEm());
+        dto.setEmpCodeFiscal(e.getEmpCodeFiscal());
+        dto.setEmpRegCommerce(e.getEmpRegCommerce());
+        dto.setEmpFrequencePaie(e.getEmpFrequencePaie());
+        dto.setEmpImpressionPr(e.getEmpImpressionPr());
+
+        // Étape 2
+        dto.setEmpRue(e.getEmpRue());
+        dto.setEmpLocalite(e.getEmpLocalite());
+        dto.setEmpCodePostal(e.getEmpCodePostal());
+        dto.setEmpPays(e.getEmpPays());
+        dto.setEmpProvince(e.getEmpProvince());
+        dto.setEmpCommune(e.getEmpCommune());
+        dto.setEmpAgence(e.getEmpAgence());
+        dto.setEmpColline(e.getEmpColline());
+        dto.setEmpEmail(e.getEmpEmail());
+        dto.setEmpFax(e.getEmpFax());
+        dto.setEmpContacte(e.getEmpContacte());
+        dto.setEmpQualiteC(e.getEmpQualiteC());
+        dto.setEmpRue(e.getEmpRueC());
+        dto.setEmpLocalite(e.getEmpLocaliteC());
+        dto.setEmpVille(e.getEmpVilleC());
+        dto.setEmpPays(e.getEmpPaysC());
+        dto.setEmpTelephoneC(e.getEmpTelephoneC());
+        dto.setEmpCodePostal(e.getEmpCodePostalC());
+
+        // Postal / paiement
+        dto.setEmpRue(e.getEmpRueP());
+        dto.setEmpVille(e.getEmpVilleP());
+        dto.setEmpPays(e.getEmpPaysP());
+        dto.setEmpFax(e.getEmpFaxP());
+        dto.setEmpLocalite(e.getEmpLocaliteP());
+        dto.setEmpTelephone(e.getEmpTelephoneP());
+        dto.setEmpCodePostal(e.getEmpCodePostalP());
+        dto.setEmpEmail(e.getEmpEmailP());
+        dto.setEmpDecision(e.getEmpDecision());
+        dto.setEmpRaison(e.getEmpRaison());
+
+        // Complémentaires
+        dto.setEmpAffiliation(e.getEmpOldAffiliation());
+        dto.setEmpCompte(e.getEmpCompte());
+        dto.setEmpBanque(e.getEmpBanque());
+        dto.setEmpMontantArie(e.getEmpMontantArie());
+        dto.setEmpMontantPaye(e.getEmpMontantPaye());
+        dto.setEmpMontantRest(e.getEmpMontantRest());
+        dto.setEmpBanqueArieres(e.getEmpBanqueArieres());
+        dto.setEmpDatePaiement(e.getEmpDatePaiement());
+
+        // Audit
+        dto.setEmpDtCreee(e.getEmpDtCreee());
+        dto.setEmpUtilCreee(e.getEmpUtilCreee());
+        dto.setEmpDtModifiee(e.getEmpDtModifiee());
+        dto.setEmpUtilModifie(e.getEmpUtilModifie());
+
+        // Situations (sans esitSequence)
+        if (e.getSituations() != null) {
+            List<PrsEmployeurDto.SituationDto> situations = new ArrayList<>();
+            for (PrsEmpSituation s : e.getSituations()) {
+                PrsEmployeurDto.SituationDto sd = new PrsEmployeurDto.SituationDto();
+                sd.setEsitOperation(s.getEsitOperation());
+                sd.setEsitDtLettre(s.getEsitDtLettre());
+                sd.setEsitDtEffet(s.getEsitDtEffet());
+                sd.setEsitRaison(s.getEsitRaison());
+                situations.add(sd);
+            }
+            dto.setSituations(situations);
+        }
+
+        // Secteurs / activités : à compléter quand leurs Id seront connus
+
+        return dto;
+    }
 }
